@@ -1,0 +1,9 @@
+<resources>
+    <color name="bg">#111418</color>
+    <color name="card">#1C2128</color>
+    <color name="text">#F1F2F4</color>
+    <color name="sub">#9BA1AC</color>
+    <color name="accent">#8AA2FF</color>
+    <color name="off">#454B55</color>
+    <bool name="light_bars">false</bool>
+</resources>
