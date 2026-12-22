@@ -1,5 +1,5 @@
 <resources>
-    <string name="a11y_desc">Lets Bubbles assist across apps. Turn 1 does not read screen content.</string>
+    <string name="a11y_desc">Lets Bubbles assist across apps. It can read on-screen content, type text, tap, swipe and lock the screen.</string>
     <color name="bg">#F6F3EE</color>
     <color name="card">#FFFDF9</color>
     <color name="text">#1C1D21</color>

@@ -20,11 +20,30 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.materialswitch.MaterialSwitch
+import rikka.shizuku.Shizuku
 
 class MainActivity : AppCompatActivity() {
     private val refreshers = mutableListOf<() -> Unit>()
     private val permissions =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh() }
+
+    private val binderReceived = Shizuku.OnBinderReceivedListener { refresh() }
+    private val binderDead = Shizuku.OnBinderDeadListener { refresh() }
+    private val shizukuResult = Shizuku.OnRequestPermissionResultListener { _, _ -> refresh() }
+
+    override fun onStart() {
+        super.onStart()
+        Shizuku.addBinderReceivedListenerSticky(binderReceived)
+        Shizuku.addBinderDeadListener(binderDead)
+        Shizuku.addRequestPermissionResultListener(shizukuResult)
+    }
+
+    override fun onStop() {
+        Shizuku.removeBinderReceivedListener(binderReceived)
+        Shizuku.removeBinderDeadListener(binderDead)
+        Shizuku.removeRequestPermissionResultListener(shizukuResult)
+        super.onStop()
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun color(id: Int) = ContextCompat.getColor(this, id)
@@ -63,7 +82,12 @@ class MainActivity : AppCompatActivity() {
         row(card, "Accessibility service", ::accessibilityOn) {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         }
-        row(card, "Shizuku (arrives in Turn 2)", { shizukuInstalled() }, false) {}
+        row(card, "Shizuku", ShizukuBridge::hasPermission) {
+            if (!ShizukuBridge.hasPermission() && !ShizukuBridge.requestPermission()) {
+                val hint = if (shizukuInstalled()) "Open Shizuku and start it first" else "Install Shizuku first"
+                Toast.makeText(this, hint, Toast.LENGTH_SHORT).show()
+            }
+        }
 
         button(page, "Wake up listening: start / stop") {
             if (BubblesOverlayService.listening) stopService(Intent(this, BubblesOverlayService::class.java))
