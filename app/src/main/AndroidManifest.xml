@@ -23,7 +23,7 @@
         <intent><action android:name="android.speech.RecognitionService"/></intent>
         <package android:name="moe.shizuku.privileged.api"/>
     </queries>
-    <application android:allowBackup="false" android:label="Bubbles" android:icon="@drawable/ic_bubbles" android:theme="@style/Theme.Bubbles">
+    <application android:allowBackup="false" android:label="Bubbles" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.Bubbles">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
