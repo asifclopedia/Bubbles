@@ -81,6 +81,8 @@ object ShizukuBridge {
     suspend fun swipe(context: Context, x1: Int, y1: Int, x2: Int, y2: Int, millis: Int = 300) =
         shellRun(context, "input", "swipe", "$x1", "$y1", "$x2", "$y2", "$millis")
 
+    suspend fun keyDelete(context: Context) = shellRun(context, "input", "keyevent", "67")
+
     /** Success value is the saved file path. */
     suspend fun screenshot(context: Context): Result<String> {
         val path = "/sdcard/Pictures/bubbles_${System.currentTimeMillis()}.png"

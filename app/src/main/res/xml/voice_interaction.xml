@@ -1,0 +1,4 @@
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="com.asif.bubbles.BubblesSessionService"
+    android:recognitionService="com.asif.bubbles.BubblesRecognitionService"
+    android:supportsAssist="true"/>

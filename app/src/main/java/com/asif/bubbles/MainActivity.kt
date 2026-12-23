@@ -9,6 +9,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.text.InputType
+import android.view.WindowManager
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -89,6 +93,35 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        row(card, "All files access", { Build.VERSION.SDK_INT >= 30 && Environment.isExternalStorageManager() }) {
+            if (Build.VERSION.SDK_INT >= 30) startActivity(
+                Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName"))
+            )
+        }
+        row(card, "Termux commands", { checkSelfPermission(TermuxBridge.PERMISSION) == PackageManager.PERMISSION_GRANTED }) {
+            permissions.launch(arrayOf(TermuxBridge.PERMISSION))
+        }
+        val vault by lazy { LocalVault(this) }
+        row(card, "Gemini key", { vault.apiKey.isNotEmpty() }) {
+            sheet("Gemini API key", "API key" to true) { vault.apiKey = it[0] }
+        }
+        row(card, "Local vault", { vault.hasPasswords() }) {
+            sheet("Save password", "App name" to false, "Password" to true) { vault.save(it[0], it[1]) }
+        }
+        row(card, "Desk gesture model", { DeskStartActivity.hasModel(this) }, false) {}
+        button(page, "Battery optimization exemption") {
+            startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }
+        button(page, "Set as digital assistant") { startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+        button(page, "Set Gemini API key") {
+            sheet("Gemini API key", "API key" to true) { LocalVault(this).apiKey = it[0] }
+        }
+        button(page, "Add password to vault") {
+            sheet("Save password", "App name" to false, "Password" to true) { LocalVault(this).save(it[0], it[1]) }
+        }
+        button(page, "Type a command") {
+            sheet("Command", "e.g. open Chrome" to false) { send(BubblesOverlayService.ACTION_COMMAND, it[0]) }
+        }
         button(page, "Wake up listening: start / stop") {
             if (BubblesOverlayService.listening) stopService(Intent(this, BubblesOverlayService::class.java))
             else send(BubblesOverlayService.ACTION_LISTEN)
@@ -136,12 +169,37 @@ class MainActivity : AppCompatActivity() {
         parent.addView(b, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(12) })
     }
 
-    private fun send(action: String) {
+    private fun sheet(title: String, vararg fields: Pair<String, Boolean>, save: (List<String>) -> Unit) {
+        val dialog = BottomSheetDialog(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(24), dp(24), dp(32))
+        }
+        box.addView(label(title, 22f))
+        val inputs = fields.map { (name, secret) ->
+            EditText(this).apply {
+                hint = name
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else 0
+                box.addView(this)
+            }
+        }
+        button(box, "Save / run") {
+            val values = inputs.map { it.text.toString().trim() }
+            if (values.all { it.isNotEmpty() }) { dialog.dismiss(); save(values) }
+        }
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        dialog.setContentView(box)
+        dialog.setOnDismissListener { box.post { refresh() } }
+        dialog.show()
+    }
+
+    private fun send(action: String, command: String? = null) {
         if (!Settings.canDrawOverlays(this) || !micGranted()) {
             Toast.makeText(this, "Enable overlay and microphone first", Toast.LENGTH_SHORT).show()
             return
         }
-        ContextCompat.startForegroundService(this, Intent(this, BubblesOverlayService::class.java).setAction(action))
+        ContextCompat.startForegroundService(this, Intent(this, BubblesOverlayService::class.java).setAction(action).putExtra(BubblesOverlayService.EXTRA_COMMAND, command))
     }
 
     private fun askPermissions() {

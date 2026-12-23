@@ -71,23 +71,40 @@ class BubblesAccessibilityService : AccessibilityService() {
         return dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
     }
 
-    fun findByLabel(label: String): AccessibilityNodeInfo? {
+    fun findByLabel(label: String, exact: Boolean = false): AccessibilityNodeInfo? {
         if (label.isBlank()) return null
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         rootInActiveWindow?.let { queue.add(it) }
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             if (node.isVisibleToUser &&
-                (node.text?.contains(label, true) == true ||
-                    node.contentDescription?.contains(label, true) == true)
+                listOfNotNull(node.text, node.contentDescription).any {
+                    if (exact) it.toString().equals(label, true) else it.contains(label, true)
+                }
             ) return node
             for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it) }
         }
         return null
     }
 
-    fun clickByLabel(label: String): Boolean {
-        val match = findByLabel(label) ?: return false
+    fun zoom(into: Boolean): Boolean {
+        val screen = resources.displayMetrics
+        val x = screen.widthPixels / 2f
+        val y = screen.heightPixels / 2f
+        val near = screen.widthPixels * 0.1f
+        val far = screen.widthPixels * 0.3f
+        val from = if (into) near else far
+        val to = if (into) far else near
+        val builder = GestureDescription.Builder()
+        for (side in listOf(-1, 1)) {
+            val path = Path().apply { moveTo(x + side * from, y); lineTo(x + side * to, y) }
+            builder.addStroke(GestureDescription.StrokeDescription(path, 0, 300))
+        }
+        return dispatchGesture(builder.build(), null, null)
+    }
+
+    fun clickByLabel(label: String, exact: Boolean = false): Boolean {
+        val match = findByLabel(label, exact) ?: return false
         var node: AccessibilityNodeInfo? = match
         while (node != null && !node.isClickable) node = node.parent
         if (node?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) return true

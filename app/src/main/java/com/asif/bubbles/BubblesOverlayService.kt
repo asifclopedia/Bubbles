@@ -1,7 +1,9 @@
 package com.asif.bubbles
 
 import android.app.*
+import android.content.ComponentName
 import android.content.Intent
+import android.speech.RecognitionService
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.*
@@ -19,6 +21,9 @@ class BubblesOverlayService : Service(), RecognitionListener {
         const val ACTION_TEST = "test"
         const val ACTION_DISMISS = "dismiss"
         const val ACTION_STOP = "stop"
+        const val ACTION_COMMAND = "command"
+        const val ACTION_ASSIST = "assist"
+        const val EXTRA_COMMAND = "text"
         var listening = false
             private set
     }
@@ -27,17 +32,20 @@ class BubblesOverlayService : Service(), RecognitionListener {
     private var recognizer: SpeechRecognizer? = null
     private var glow: GlowView? = null
     private var foreground = false
+    private var oneShot = false
+    private val commands by lazy { CommandCenter(this) { if (!listening && glow == null) stopSelf() } }
     private val autoDismiss = Runnable { dismiss() }
     private val restart = Runnable { listen() }
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == ACTION_STOP) { stopSelf(); return START_NOT_STICKY }
+        if (intent == null || intent.action == ACTION_STOP) { stopService(Intent(this, DeskGestureService::class.java)); stopSelf(); return START_NOT_STICKY }
         if (!foreground) {
             val type = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
             ServiceCompat.startForeground(this, 1, notification(), type)
             foreground = true
+            commands.busy // create early so text-to-speech is ready
         }
         when (intent.action) {
             ACTION_LISTEN -> if (!listening) {
@@ -45,6 +53,11 @@ class BubblesOverlayService : Service(), RecognitionListener {
                 else stopSelf()
             }
             ACTION_TEST -> wake()
+            ACTION_ASSIST -> {
+                wake()
+                if (!listening) { oneShot = true; listening = true; listen() }
+            }
+            ACTION_COMMAND -> commands.handle(intent.getStringExtra(EXTRA_COMMAND).orEmpty())
             ACTION_DISMISS -> dismiss()
         }
         return START_NOT_STICKY
@@ -69,7 +82,14 @@ class BubblesOverlayService : Service(), RecognitionListener {
     private fun listen() {
         if (!listening) return
         recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+        // Never pick our own stub, even when Bubbles is the default assistant
+        val real = packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+            .map { it.serviceInfo }.filter { it.packageName != packageName }
+            .sortedByDescending { it.packageName == "com.google.android.googlequicksearchbox" }
+            .firstOrNull()
+        val created = if (real == null) SpeechRecognizer.createSpeechRecognizer(this)
+            else SpeechRecognizer.createSpeechRecognizer(this, ComponentName(real.packageName, real.name))
+        recognizer = created.apply {
             setRecognitionListener(this@BubblesOverlayService)
             startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
@@ -89,6 +109,9 @@ class BubblesOverlayService : Service(), RecognitionListener {
             .map { it.lowercase() }
         if (heard.any { ("wake up" in it || "wakeup" in it) && "bubble" in it }) {
             if (glow == null) wake()
+        } else if (heard.any { "go to sleep" in it && "bubble" in it }) {
+            stopService(Intent(this, DeskGestureService::class.java))
+            stopSelf()
         } else if (heard.any { "go to sleep" in it }) dismiss()
     }
 
@@ -121,7 +144,7 @@ class BubblesOverlayService : Service(), RecognitionListener {
         val view = glow ?: return
         view.animate().alpha(0f).setDuration(500).withEndAction {
             removeGlow()
-            if (!listening) stopSelf()
+            if (!listening && !commands.busy) stopSelf()
         }.start()
     }
 
@@ -130,10 +153,31 @@ class BubblesOverlayService : Service(), RecognitionListener {
         glow = null
     }
 
-    override fun onPartialResults(partialResults: Bundle?) = check(partialResults)
-    override fun onResults(results: Bundle?) { check(results); schedule(300) }
+    override fun onPartialResults(partialResults: Bundle?) {
+        commands.bargeIn(partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty())
+        check(partialResults)
+    }
+
+    private fun endOneShot() {
+        oneShot = false
+        listening = false
+        recognizer?.destroy()
+        recognizer = null
+        if (glow != null) dismiss() else if (!commands.busy) stopSelf()
+    }
+    override fun onResults(results: Bundle?) {
+        val awake = glow != null || oneShot
+        check(results)
+        val speech = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+        val handled = commands.hear(speech, awake)
+        if (oneShot) endOneShot() else {
+            if (handled) dismiss()
+            schedule(300)
+        }
+    }
     override fun onError(error: Int) {
-        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) stopSelf()
+        if (oneShot) endOneShot()
+        else if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) stopSelf()
         else schedule(
             if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) 500 else 3000
         )
@@ -149,6 +193,7 @@ class BubblesOverlayService : Service(), RecognitionListener {
         listening = false
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
+        commands.destroy()
         glow?.animate()?.cancel()
         removeGlow()
         super.onDestroy()
