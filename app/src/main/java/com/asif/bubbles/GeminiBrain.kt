@@ -1,6 +1,7 @@
 package com.asif.bubbles
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -11,8 +12,8 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 object GeminiBrain {
-    private const val URL =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent"
+    private const val BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
+    private val MODELS = listOf("gemini-flash-latest", "gemini-flash-latest", "gemini-flash-lite-latest")
     private val client = OkHttpClient.Builder().readTimeout(60, TimeUnit.SECONDS).build()
 
     data class Reply(val text: String, val tool: String?, val args: JSONObject)
@@ -52,9 +53,19 @@ object GeminiBrain {
             .put("contents", contents)
         // No tools with screenshots: text on screen must not be able to trigger actions
         if (image == null) body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", tools)))
-        val request = Request.Builder().url(URL).header("x-goog-api-key", key)
-            .post(body.toString().toRequestBody("application/json".toMediaType())).build()
-        client.newCall(request).execute().use { response ->
+        val payload = body.toString()
+        fun call(model: String) = client.newCall(
+            Request.Builder().url(BASE + model + ":generateContent").header("x-goog-api-key", key)
+                .post(payload.toRequestBody("application/json".toMediaType())).build()
+        ).execute()
+        var result = call(MODELS[0])
+        for (model in MODELS.drop(1)) {
+            if (result.code !in listOf(429, 500, 503)) break
+            result.close()
+            delay(2000)
+            result = call(model)
+        }
+        result.use { response ->
             val raw = response.body?.string().orEmpty()
             check(response.isSuccessful) { "Gemini error ${response.code}" }
             val out = JSONObject(raw).getJSONArray("candidates").getJSONObject(0)
